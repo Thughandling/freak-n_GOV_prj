@@ -22,7 +22,13 @@ import pandas as pd
 STEM = "도우미_대화기록"
 SRC = {"prompt": "직접 입력", "file": "엑셀 첨부", "suggest": "추천 질문", "followup": "이어 묻기", "url": "주소로 전달된 질문", "apply": "반영 실행 버튼", "test": "시험 질문"}
 RESULTS = ["답변", "추가 정보 요청", "찾지 못함", "범위 밖 안내", "오류"]
+FRONT = ["질문", "답변"]  # 12-03 사용자 지시: 질문·답변을 맨 앞에, 그 뒤에 메타정보
 _LOCK = threading.Lock()
+
+
+def ordered(rec: dict) -> dict:
+    """질문·답변을 맨 앞에 두고 나머지 항목은 원래 순서대로 잇는다."""
+    return {**{k: rec[k] for k in FRONT if k in rec}, **{k: v for k, v in rec.items() if k not in FRONT}}
 
 
 def now() -> str:
@@ -43,7 +49,7 @@ def result_of(msg: dict, ask_other: str) -> tuple[str, str]:
         return "범위 밖 안내", route.get("reason") or "기능을 특정하지 못함"
     if text == ask_other or "기관을 입력해주세요" in text:
         if "찾지 못했습니다" in text:
-            return "추가 정보 요청", "입력한 기관을 시 75곳 목록에서 찾지 못함"
+            return "추가 정보 요청", "입력한 기관을 비교할 수 있는 기관(주관기관 4개 시·목록을 올린 기관)에서 찾지 못함"
         if "지금 선택한 기관" in text:
             return "추가 정보 요청", "비교 대상으로 우리 기관을 입력함"
         return "추가 정보 요청", "비교 대상 기관 이름 필요"
@@ -81,6 +87,7 @@ def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: s
     }
     if extra:
         rec = {"기록ID": rec["기록ID"], **extra, **{k: v for k, v in rec.items() if k != "기록ID"}}
+    rec = ordered(rec)
     buf = ss.get("asst_log") or []
     buf.append(rec)
     ss["asst_log"] = buf
@@ -144,5 +151,7 @@ def read(log_dir: Path) -> pd.DataFrame:
     jl = log_dir / f"{STEM}.jsonl"
     if not jl.exists():
         return pd.DataFrame()
-    rows = [json.loads(line) for line in jl.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return pd.DataFrame(rows)
+    rows = [ordered(json.loads(line)) for line in jl.read_text(encoding="utf-8").splitlines() if line.strip()]
+    frame = pd.DataFrame(rows)
+    order = list(rows[-1]) + [c for c in frame.columns if c not in rows[-1]] if rows else list(frame.columns)  # 최신 기록의 항목 순서(옛 기록엔 없던 항목 포함)
+    return frame[[c for c in FRONT if c in frame.columns] + [c for c in order if c not in FRONT]]
