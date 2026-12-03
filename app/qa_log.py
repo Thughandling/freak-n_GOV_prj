@@ -52,7 +52,8 @@ def result_of(msg: dict, ask_other: str) -> tuple[str, str]:
     return "답변", ""
 
 
-def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: str = "분류진단 재설계(v4.2)", extra: dict | None = None) -> dict:
+def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: str = "분류진단 재설계(v4.2)", extra: dict | None = None,
+        llm: str = "") -> dict:
     """답 하나를 기록 버퍼(ss["asst_log"])에 넣고 그 기록을 돌려준다. extra(로컬 설정이 붙이는 항목)는 맨 앞에 붙인다."""
     sid = ss.setdefault("asst_sid", f"{dt.datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}")
     n = int(ss.get("asst_turn", 0)) + 1
@@ -76,7 +77,7 @@ def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: s
         "다듬기초": pol["sec"] if pol else None, "응답초": msg.get("sec"),
         "표행수": int(len(table)) if isinstance(table, pd.DataFrame) else 0, "보고서": bool(msg.get("report")),
         "화면이동": json.dumps(msg["nav"], ensure_ascii=False) if msg.get("nav") else "",
-        "이어질문": " | ".join(msg.get("followups") or []), "앱": app,
+        "이어질문": " | ".join(msg.get("followups") or []), "앱": app, "sLLM": llm,
     }
     if extra:
         rec = {"기록ID": rec["기록ID"], **extra, **{k: v for k, v in rec.items() if k != "기록ID"}}

@@ -2917,7 +2917,7 @@ QA_SAVE_NOW = __import__("os").environ.get("KLID_QA_LOG_NOW", "1") == "1"
 
 
 def asst_log(job: dict, msg: dict, org: str) -> None:
-    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info() if access_guard is not None else None)
+    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info() if access_guard is not None else None, llm=LLM_MODEL)
     if QA_SAVE_NOW:
         try:
             asst_log_flush()
@@ -2934,7 +2934,7 @@ def render_assistant(data: dict, org: str) -> None:
     msgs = st.session_state.setdefault("asst_msgs", [])
     with st.container():
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
-            st.caption("질문하면 정해진 분석 기능(현황·근거·비교·발굴·반영·보고서)을 실행하고 뒤의 대시보드를 해당 화면으로 옮깁니다. 숫자는 기능 결과 그대로이며, 문장 다듬기는 로컬 sLLM(Kanana 2.1B)이 합니다. "
+            st.caption(f"질문하면 정해진 분석 기능(현황·근거·비교·발굴·반영·보고서)을 실행하고 뒤의 대시보드를 해당 화면으로 옮깁니다. 숫자는 기능 결과 그대로이며, 문장 다듬기는 로컬 sLLM({LLM_LABEL})이 합니다. "
                        "질문과 답변은 도우미 개선을 위해 기록 파일로 저장됩니다.")
             polish_on = st.toggle("문장 다듬기(sLLM)", value=st.query_params.get("polish", "1") == "1", key="asst_polish")
         box = st.container(height=440)

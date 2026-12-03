@@ -17,7 +17,11 @@ from pathlib import Path
 import pandas as pd
 
 OLLAMA = __import__("os").environ.get("KLID_OLLAMA_URL", "http://127.0.0.1:11434")  # 배포 패키지는 내장 Ollama(11435)를 가리킴
-LLM_MODEL = "kanana1.5-2.1b-local:latest"
+_ENV = __import__("os").environ
+# 로컬 sLLM: 기본은 Kanana 1.5 2.1B. 모델 시험 화면은 KLID_LLM_MODEL·KLID_LLM_LABEL로 다른 모델을 가리킨다(12-03 「다른 모델을 시도」).
+LLM_MODEL = _ENV.get("KLID_LLM_MODEL") or "kanana1.5-2.1b-local:latest"
+LLM_LABEL = _ENV.get("KLID_LLM_LABEL") or ("Kanana 2.1B" if LLM_MODEL.startswith("kanana1.5-2.1b") else LLM_MODEL)
+LLM_TIMEOUT = int(_ENV.get("KLID_LLM_TIMEOUT") or 30)  # 문장 다듬기 대기 한도(초). 넘으면 규칙 문장을 그대로 쓴다
 LLM_THREADS = max(2, min(6, __import__("os").cpu_count() or 6))  # 최대 6코어(업무 PC i5-12500 기준), 코어가 적은 PC는 그만큼
 ASK_OTHER = "비교대상 기관을 입력해주세요. 예시 : OO시"
 TOOLS = {"status": "현황 조회", "evidence": "칸 근거", "compare": "비교", "discover": "발굴", "apply": "반영", "report": "보고서"}
@@ -404,12 +408,12 @@ def _nums(s: str) -> list[str]:
     return sorted(x.replace(",", "") for x in NUM.findall(s))
 
 
-def polish(text: str, timeout: int = 30) -> tuple[str, bool, float]:
+def polish(text: str, timeout: int | None = None) -> tuple[str, bool, float]:
     """규칙 문장을 LLM이 자연스럽게 다듬는다. 새 숫자가 생기면 버린다. (문장, 채택 여부, 초)"""
     t0 = time.time()
     try:
         out = _chat([{"role": "system", "content": "다음 안내문을 공무원에게 설명하듯 2~3문장으로 쉽게 다시 쓰세요. 숫자·기관명·카테고리 이름은 그대로 쓰고 새 숫자나 사실을 추가하지 마세요."},
-                     {"role": "user", "content": re.sub(r"\*\*", "", text)}], 220, timeout)
+                     {"role": "user", "content": re.sub(r"\*\*", "", text)}], 220, timeout or LLM_TIMEOUT)
     except Exception:
         return text, False, time.time() - t0
     names = set(re.findall(r"「([^」]+)」", text))
