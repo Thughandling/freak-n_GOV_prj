@@ -2,9 +2,9 @@
 
 질문과 답을 세션 상태(ss)에 넣고 flush()로 파일에 적는다. 화면은 답이 나올 때마다 바로 적는다
 (12-03 「각 사용자들이 질문하고 답한 내용이 로컬에 쌓이게」 — 창을 닫지 않고 브라우저를 꺼도 남게).
-  도우미_대화기록.jsonl   원본. 한 줄 = 질문 1건(접속경로 · 접속IP · 사용자 · 질문 · 연결 기능 · 처리결과 · 답변 · 응답 시간). 이어 쓴다.
+  도우미_대화기록.jsonl   원본. 한 줄 = 질문 1건(질문 · 연결 기능 · 처리결과 · 답변 · 응답 시간). 이어 쓴다.
   도우미_대화기록.parquet 분석용. 적을 때마다 jsonl 전체로 다시 만든다(실패해도 jsonl은 그대로).
-이 PC 화면(8660)과 외부 링크 화면(8662)이 같은 파일에 쓰므로, 프로세스 사이 잠금 파일(.lock)로 한 번에 하나만 쓴다.
+여러 화면 프로세스가 같은 파일에 쓸 수 있으므로, 프로세스 사이 잠금 파일(.lock)로 한 번에 하나만 쓴다.
 ss는 st.session_state 또는 일반 dict(시험용)를 받는다.
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ def result_of(msg: dict, ask_other: str) -> tuple[str, str]:
 
 
 def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: str = "분류진단 재설계(v4.2)", extra: dict | None = None) -> dict:
-    """답 하나를 기록 버퍼(ss["asst_log"])에 넣고 그 기록을 돌려준다. extra(접속경로·접속IP·사용자)는 맨 앞에 붙인다."""
+    """답 하나를 기록 버퍼(ss["asst_log"])에 넣고 그 기록을 돌려준다. extra(로컬 설정이 붙이는 항목)는 맨 앞에 붙인다."""
     sid = ss.setdefault("asst_sid", f"{dt.datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}")
     n = int(ss.get("asst_turn", 0)) + 1
     ss["asst_turn"] = n
@@ -87,7 +87,7 @@ def add(ss, job_: dict, msg: dict, org: str, tools: dict, ask_other: str, app: s
 
 
 class _FileLock:
-    """프로세스 사이 잠금(8660·8662가 같은 파일에 쓰므로). 잠금 파일을 만들 수 있을 때까지 잠깐 기다린다.
+    """프로세스 사이 잠금(여러 화면 프로세스가 같은 파일에 쓰므로). 잠금 파일을 만들 수 있을 때까지 잠깐 기다린다.
     30초 넘게 남아 있는 잠금 파일은 비정상 종료로 남은 것으로 보고 지운다."""
 
     def __init__(self, path: Path, wait: float = 10.0):

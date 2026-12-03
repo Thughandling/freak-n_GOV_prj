@@ -5,9 +5,6 @@
 !/.gitignore
 !/README.md
 !/대시보드_실행(재설계_8660).cmd
-!/외부공개_실행(8662).cmd
-!/접속관리_편집.cmd
-!/접속허용_IP_예시.txt
 !/app/
 
 /app/*
@@ -21,6 +18,9 @@
 /app/_streamlit_app_v3_원본.py
 /app/launch_dashboard.py
 /app/v4_ref/
+# 로컬 전용 운영 설정 모듈 — 공개 저장소에 올리지 않는다
+/app/access_guard.py
+/app/access_admin.py
 __pycache__/
 *.pyc
 *.jsonl

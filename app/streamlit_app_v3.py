@@ -67,9 +67,15 @@ st.set_page_config(
     layout="wide",
 )
 
-import access_guard  # noqa: E402
-
-access_guard.enforce()  # 외부 공개 화면(KLID_EXTERNAL=1, 8662)만: 허용 IP가 아니면 여기서 멈춘다
+try:  # 로컬 전용 모듈(공개 저장소에는 없음)
+    import access_guard  # noqa: E402
+except ImportError:
+    access_guard = None
+if access_guard is not None:
+    access_guard.enforce()
+elif __import__("os").environ.get("KLID_EXTERNAL") == "1":  # 로컬 모듈 없이 이 모드로 띄우면 열지 않는다
+    st.error("이 화면을 열 수 없습니다(로컬 설정 모듈 없음).")
+    st.stop()
 
 CAPTURE_MODE = st.query_params.get("capture") == "1"
 
@@ -2911,7 +2917,7 @@ QA_SAVE_NOW = __import__("os").environ.get("KLID_QA_LOG_NOW", "1") == "1"
 
 
 def asst_log(job: dict, msg: dict, org: str) -> None:
-    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info())
+    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info() if access_guard is not None else None)
     if QA_SAVE_NOW:
         try:
             asst_log_flush()
