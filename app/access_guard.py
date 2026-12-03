@@ -29,7 +29,12 @@ def allowed_networks() -> list:
     nets = []
     if not ALLOW_FILE.exists():
         return nets
-    for line in ALLOW_FILE.read_text(encoding="utf-8-sig").splitlines():
+    raw = ALLOW_FILE.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # 메모장에서 ANSI(한글 윈도 기본)로 저장한 경우
+        text = raw.decode("cp949", errors="replace")
+    for line in text.splitlines():
         s = line.split("#", 1)[0].strip()
         if s:
             try:
