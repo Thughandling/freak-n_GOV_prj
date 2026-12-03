@@ -3,13 +3,14 @@
 KLID_EXTERNAL=1 로 띄운 화면(외부 공개 주소가 연결되는 8662)에서만 동작한다. 이 PC 전용 8660에는 영향이 없다.
 - 접속 IP: 앞단 프록시(Tailscale Funnel)가 붙이는 X-Forwarded-For의 **마지막 값**. 접속자가 이 헤더를 꾸며 보내도
   프록시가 실제 주소를 맨 뒤에 덧붙이므로 마지막 값은 꾸밀 수 없다. IP를 알 수 없으면 막는다.
-- 접속 관리: work/접속관리.json (12-03 사용자 지시 「접속관리 json도 관리하자」) — 항목 하나 = 허용할 IP(또는 대역) 하나.
-    {"ip": "203.0.113.7", "이름": "홍길동", "구분": "외부 PC", "메모": "", "추가일": "2026-12-03", "사용": true}
-  「사용」을 false로 바꾸면 지우지 않고 막는다. 저장하면 다음 새로고침부터 바로 적용된다(다시 띄울 필요 없음).
-  JSON 문법이 틀리면 마지막으로 제대로 읽은 목록을 계속 쓴다(처음부터 틀리면 모두 막음). 검사: access_admin.py check
-  접속관리.json이 없을 때만 예전 work/접속허용_IP.txt(한 줄에 IP, # 뒤 메모)를 읽는다.
+- 허용 목록 입력: work/접속허용_IP.txt — 메모장으로 한 줄에 「IP  이름」(예: 203.0.113.7  홍길동, # 는 있어도 없어도 됨).
+  맨 앞이 # 인 줄은 설명(허용 안 함). 저장하면 다음 새로고침부터 바로 적용된다(다시 띄울 필요 없음).
+  줄바꿈이 빠져 한 줄에 IP가 둘 이상 붙어 있어도 각각 허용한다(12-03 실제로 있었던 실수).
+- 관리 기록: work/접속관리.json — txt가 바뀔 때마다 자동으로 다시 만든다(화면이 목록을 읽을 때 · 접속관리_편집.cmd로 검사할 때. 12-03 사용자 지시 「note에 저장하면 네가 변환」).
+  항목: ip · 이름 · 구분(Tailscale·사내망·공인, 자동) · 추가일 · 해제일 · 사용. txt에서 지운 IP는 「사용: false」와 해제일로 남는다.
+  사람이 직접 고칠 파일이 아니다. txt가 없을 때만 JSON의 사용 중 항목을 읽는다.
 - 접속 시도(허용·차단)는 work/접속기록.csv 에 남는다. 「사용자」(이름)는 도우미 대화기록에도 붙는다.
-- 실제 접속관리.json은 IP·이름이 있어 공개 저장소에 올리지 않는다(양식: 저장소 루트 접속관리_예시.json).
+- 실제 txt·JSON은 IP·이름이 있어 공개 저장소에 올리지 않는다(양식: 저장소 루트 접속허용_IP_예시.txt).
 """
 from __future__ import annotations
 
@@ -18,18 +19,22 @@ import datetime as dt
 import ipaddress
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
 import streamlit as st
 
 WORK = Path(__file__).resolve().parent.parent / "work"
-ACCESS_JSON = Path(os.environ.get("KLID_ACCESS_JSON") or WORK / "접속관리.json")
-ALLOW_FILE = Path(os.environ.get("KLID_ALLOW_FILE") or WORK / "접속허용_IP.txt")  # 예전 형식(접속관리.json이 없을 때만)
+ALLOW_FILE = Path(os.environ.get("KLID_ALLOW_FILE") or WORK / "접속허용_IP.txt")  # 사람이 메모장으로 고치는 입력
+ACCESS_JSON = Path(os.environ.get("KLID_ACCESS_JSON") or WORK / "접속관리.json")  # 자동으로 만드는 관리 기록
 LOG_FILE = Path(os.environ.get("KLID_ACCESS_LOG") or WORK / "접속기록.csv")
 EXTERNAL = os.environ.get("KLID_EXTERNAL") == "1"
 _LOCK = threading.Lock()
-_LAST_GOOD: dict = {}  # 파일 경로 → (수정 시각, 항목) — JSON을 잘못 저장했을 때 직전 목록을 계속 쓰기 위해
+_CACHE: dict = {"mtime": None, "pairs": [], "entries": [], "json_mtime": None}  # txt 수정 시각 · 읽은 목록 · JSON을 맞춘 txt 시각
+_IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?![\d.])")
+_TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+_PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
 
 
 def _decode(raw: bytes) -> str:
@@ -39,53 +44,122 @@ def _decode(raw: bytes) -> str:
         return raw.decode("cp949", errors="replace")
 
 
+def _norm(s: str) -> str:
+    """IP·대역 글자를 한 가지 모양으로(단일 주소는 /32 없이). 틀리면 ValueError."""
+    net = ipaddress.ip_network(s, strict=False)
+    return str(net.network_address) if net.num_addresses == 1 else str(net)
+
+
+def _clean_name(t: str) -> str:
+    return re.sub(r"\s+", " ", t.replace("#", " ")).strip(" \t-—:|,")
+
+
+def parse_allow_text(text: str) -> list[tuple[str, str]]:
+    """메모장 txt → [(IP 또는 대역, 이름)]. # 로 시작하는 줄은 설명. 한 줄에 IP가 여럿이면 각각(줄바꿈 빠짐 대비)."""
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        hits = list(_IPV4.finditer(s))
+        if not hits:  # IPv6 등: 첫 낱말이 주소면 받는다
+            tok = s.split()[0]
+            try:
+                out.append((_norm(tok), _clean_name(s[len(tok):])))
+            except ValueError:
+                pass
+            continue
+        for k, m in enumerate(hits):
+            end = hits[k + 1].start() if k + 1 < len(hits) else len(s)
+            try:
+                out.append((_norm(m.group(1)), _clean_name(s[m.end():end])))
+            except ValueError:
+                pass  # 300.1.1.1 처럼 틀린 주소는 건너뜀(허용 안 함)
+    return out
+
+
+def kind_of(ip: str) -> str:
+    net = ipaddress.ip_network(ip, strict=False)
+    if net.version == 4 and net.subnet_of(_TAILSCALE):
+        return "Tailscale"
+    if any(net.version == p.version and net.subnet_of(p) for p in _PRIVATE):
+        return "사내망(사설)"
+    return "공인 IP"
+
+
 def read_access_json(path: Path | None = None) -> list[dict]:
-    """접속관리.json의 항목 목록(사용 여부와 관계없이 전부). 문법 오류면 ValueError."""
+    """접속관리.json의 항목 목록(사용·해제 모두). 문법 오류면 ValueError."""
     data = json.loads(_decode((path or ACCESS_JSON).read_bytes()))
     rows = data.get("허용", []) if isinstance(data, dict) else data
     if not isinstance(rows, list):
-        raise ValueError("「허용」은 목록([ … ])이어야 합니다")
+        raise ValueError("「허용」은 목록이어야 합니다")
     return [r for r in rows if isinstance(r, dict)]
 
 
-def _entries_from_json() -> list[tuple]:
-    out = []
-    for r in read_access_json():
-        if r.get("사용", True) in (False, "false", "아니오", 0):
-            continue
+def sync_json(pairs: list[tuple[str, str]]) -> list[dict]:
+    """txt 내용으로 접속관리.json을 다시 만든다. 추가일은 처음 본 날, txt에서 빠진 IP는 사용 false·해제일."""
+    today = f"{dt.date.today()}"
+    try:
+        old_rows = read_access_json() if ACCESS_JSON.exists() else []
+    except (ValueError, OSError):
+        old_rows = []
+    old: dict = {}
+    for r in old_rows:  # 같은 주소를 다르게 적은 기록(예: 1.2.3.4 와 1.2.3.4/32)은 하나로, 사용 중인 쪽을 남긴다
         try:
-            net = ipaddress.ip_network(str(r.get("ip", "")).strip(), strict=False)
+            key = _norm(str(r.get("ip", "")).strip())
         except ValueError:
-            continue  # 잘못 적은 IP는 건너뜀(허용하지 않음)
-        label = str(r.get("이름") or r.get("메모") or "").strip()
-        out.append((net, label))
-    return out
-
-
-def _entries_from_txt() -> list[tuple]:
-    out = []
-    for line in _decode(ALLOW_FILE.read_bytes()).splitlines():
-        s, _, memo = line.partition("#")
-        if s.strip():
-            try:
-                out.append((ipaddress.ip_network(s.strip(), strict=False), memo.strip()))
-            except ValueError:
-                pass
-    return out
+            key = str(r.get("ip"))
+        if key not in old or (r.get("사용") is True and old[key].get("사용") is not True):
+            old[key] = {**r, "ip": key, "추가일": min(filter(None, [r.get("추가일"), old.get(key, {}).get("추가일")]), default="")}
+    rows, seen = [], set()
+    for ip, name in pairs:
+        if ip in seen:
+            continue
+        seen.add(ip)
+        prev = old.get(ip, {})
+        rows.append({"ip": ip, "이름": name or prev.get("이름", ""), "구분": kind_of(ip), "추가일": prev.get("추가일") or today,
+                     "해제일": "", "사용": True})
+    for ip, prev in old.items():
+        if ip not in seen:
+            rows.append({"ip": ip, "이름": prev.get("이름", ""), "구분": prev.get("구분") or "", "추가일": prev.get("추가일", ""),
+                         "해제일": prev.get("해제일") or today, "사용": False})
+    if rows == old_rows:
+        return rows  # 바뀐 것이 없으면 다시 쓰지 않는다
+    head = {"안내": ["자동 생성 파일 — 직접 고치지 마세요. 허용 IP는 같은 폴더의 접속허용_IP.txt(메모장)에 「IP 이름」 한 줄씩 적습니다.",
+                   "txt가 바뀔 때마다 이 파일을 다시 만듭니다. txt에서 지운 IP는 「사용: false」와 해제일로 남습니다."],
+            "갱신": dt.datetime.now().isoformat(timespec="seconds"), "원본": ALLOW_FILE.name}
+    body = ",\n".join("    " + json.dumps(r, ensure_ascii=False) for r in rows)
+    text = json.dumps(head, ensure_ascii=False, indent=2)[:-2] + ",\n  \"허용\": [\n" + body + "\n  ]\n}\n"
+    tmp = ACCESS_JSON.with_name(f"{ACCESS_JSON.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, ACCESS_JSON)
+    return rows
 
 
 def allowed_entries() -> list[tuple]:
-    """허용 목록의 (대역, 이름) 목록. 접속관리.json 우선, 없으면 예전 txt."""
-    if ACCESS_JSON.exists():
-        key = str(ACCESS_JSON)
-        try:
-            entries = _entries_from_json()
-            _LAST_GOOD[key] = entries
-            return entries
-        except (ValueError, OSError):
-            return _LAST_GOOD.get(key, [])  # 잘못 저장했으면 직전에 제대로 읽은 목록, 그것도 없으면 모두 막음
+    """허용 목록의 (대역, 이름). txt를 읽고(바뀌었을 때만 다시 읽음) JSON 관리 기록을 맞춘다. txt가 없으면 JSON의 사용 중 항목."""
     if ALLOW_FILE.exists():
-        return _entries_from_txt()
+        try:
+            mtime = ALLOW_FILE.stat().st_mtime
+        except OSError:
+            return _CACHE["entries"]
+        if mtime != _CACHE["mtime"]:
+            pairs = parse_allow_text(_decode(ALLOW_FILE.read_bytes()))
+            _CACHE.update(mtime=mtime, pairs=pairs, entries=[(ipaddress.ip_network(ip), name) for ip, name in pairs], json_mtime=None)
+        if _CACHE["json_mtime"] != mtime:  # JSON 기록은 txt가 바뀐 뒤 한 번만(실패하면 다음에 다시)
+            try:
+                with _LOCK:
+                    sync_json(_CACHE["pairs"])
+                _CACHE["json_mtime"] = mtime
+            except OSError:
+                pass
+        return _CACHE["entries"]
+    if ACCESS_JSON.exists():
+        try:
+            return [(ipaddress.ip_network(str(r["ip"]), strict=False), str(r.get("이름", ""))) for r in read_access_json()
+                    if r.get("사용", True) is True]
+        except (ValueError, OSError, KeyError):
+            return []
     return []
 
 
