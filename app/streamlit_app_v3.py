@@ -67,6 +67,10 @@ st.set_page_config(
     layout="wide",
 )
 
+import access_guard  # noqa: E402
+
+access_guard.enforce()  # 외부 공개 화면(KLID_EXTERNAL=1, 8662)만: 허용 IP가 아니면 여기서 멈춘다
+
 CAPTURE_MODE = st.query_params.get("capture") == "1"
 
 if CAPTURE_MODE:

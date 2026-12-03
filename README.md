@@ -40,3 +40,10 @@ python tests/assistant_eval.py                       # 도우미 기능 선택 �
 python tests/scenario_catalog.py <출력폴더>           # 질문 유형별 답변 수집
 python tests/scenario_report.py <결과.jsonl> <출력.xlsx>
 ```
+
+## 외부 공개(허용 IP만)
+
+`외부공개_실행(8662).cmd`로 같은 화면을 8662에 띄우고 `tailscale funnel --bg 8662`로 외부 주소를 연다.
+8662 화면은 접속 IP가 `work/접속허용_IP.txt`(한 줄에 IP 또는 대역)에 있을 때만 내용을 보여 주고, 그 밖에는 접속 IP만 안내한다.
+접속 IP는 앞단 프록시가 붙인 X-Forwarded-For의 마지막 값으로 판단하며, 알 수 없으면 막는다. 접속 시도는 `work/접속기록.csv`에 남는다.
+목록을 고치면 다음 새로고침부터 적용된다. 외부 주소 닫기: `tailscale funnel --https=443 off`.
