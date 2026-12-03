@@ -3,15 +3,20 @@
 KLID_EXTERNAL=1 로 띄운 화면(외부 공개 주소가 연결되는 8662)에서만 동작한다. 이 PC 전용 8660에는 영향이 없다.
 - 접속 IP: 앞단 프록시(Tailscale Funnel)가 붙이는 X-Forwarded-For의 **마지막 값**. 접속자가 이 헤더를 꾸며 보내도
   프록시가 실제 주소를 맨 뒤에 덧붙이므로 마지막 값은 꾸밀 수 없다. IP를 알 수 없으면 막는다.
-- 허용 목록: work/접속허용_IP.txt — 한 줄에 IP 하나 또는 대역(예: 203.0.113.7, 192.168.0.0/16), # 뒤는 설명.
-  파일을 고치면 다음 새로고침부터 바로 적용된다(다시 띄울 필요 없음). 파일이 없으면 모두 막는다.
-- 접속 시도(허용·차단)는 work/접속기록.csv 에 남는다.
+- 접속 관리: work/접속관리.json (12-03 사용자 지시 「접속관리 json도 관리하자」) — 항목 하나 = 허용할 IP(또는 대역) 하나.
+    {"ip": "203.0.113.7", "이름": "홍길동", "구분": "외부 PC", "메모": "", "추가일": "2026-12-03", "사용": true}
+  「사용」을 false로 바꾸면 지우지 않고 막는다. 저장하면 다음 새로고침부터 바로 적용된다(다시 띄울 필요 없음).
+  JSON 문법이 틀리면 마지막으로 제대로 읽은 목록을 계속 쓴다(처음부터 틀리면 모두 막음). 검사: access_admin.py check
+  접속관리.json이 없을 때만 예전 work/접속허용_IP.txt(한 줄에 IP, # 뒤 메모)를 읽는다.
+- 접속 시도(허용·차단)는 work/접속기록.csv 에 남는다. 「사용자」(이름)는 도우미 대화기록에도 붙는다.
+- 실제 접속관리.json은 IP·이름이 있어 공개 저장소에 올리지 않는다(양식: 저장소 루트 접속관리_예시.json).
 """
 from __future__ import annotations
 
 import csv
 import datetime as dt
 import ipaddress
+import json
 import os
 import threading
 from pathlib import Path
@@ -19,30 +24,69 @@ from pathlib import Path
 import streamlit as st
 
 WORK = Path(__file__).resolve().parent.parent / "work"
-ALLOW_FILE = Path(os.environ.get("KLID_ALLOW_FILE") or WORK / "접속허용_IP.txt")
+ACCESS_JSON = Path(os.environ.get("KLID_ACCESS_JSON") or WORK / "접속관리.json")
+ALLOW_FILE = Path(os.environ.get("KLID_ALLOW_FILE") or WORK / "접속허용_IP.txt")  # 예전 형식(접속관리.json이 없을 때만)
 LOG_FILE = Path(os.environ.get("KLID_ACCESS_LOG") or WORK / "접속기록.csv")
 EXTERNAL = os.environ.get("KLID_EXTERNAL") == "1"
 _LOCK = threading.Lock()
+_LAST_GOOD: dict = {}  # 파일 경로 → (수정 시각, 항목) — JSON을 잘못 저장했을 때 직전 목록을 계속 쓰기 위해
 
 
-def allowed_entries() -> list[tuple]:
-    """허용 목록의 (대역, 메모) 목록. 메모는 줄의 # 뒤 글(누구인지 적어 둔 것)."""
-    out = []
-    if not ALLOW_FILE.exists():
-        return out
-    raw = ALLOW_FILE.read_bytes()
+def _decode(raw: bytes) -> str:
     try:
-        text = raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError:  # 메모장에서 ANSI(한글 윈도 기본)로 저장한 경우
-        text = raw.decode("cp949", errors="replace")
-    for line in text.splitlines():
+        return raw.decode("cp949", errors="replace")
+
+
+def read_access_json(path: Path | None = None) -> list[dict]:
+    """접속관리.json의 항목 목록(사용 여부와 관계없이 전부). 문법 오류면 ValueError."""
+    data = json.loads(_decode((path or ACCESS_JSON).read_bytes()))
+    rows = data.get("허용", []) if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise ValueError("「허용」은 목록([ … ])이어야 합니다")
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _entries_from_json() -> list[tuple]:
+    out = []
+    for r in read_access_json():
+        if r.get("사용", True) in (False, "false", "아니오", 0):
+            continue
+        try:
+            net = ipaddress.ip_network(str(r.get("ip", "")).strip(), strict=False)
+        except ValueError:
+            continue  # 잘못 적은 IP는 건너뜀(허용하지 않음)
+        label = str(r.get("이름") or r.get("메모") or "").strip()
+        out.append((net, label))
+    return out
+
+
+def _entries_from_txt() -> list[tuple]:
+    out = []
+    for line in _decode(ALLOW_FILE.read_bytes()).splitlines():
         s, _, memo = line.partition("#")
         if s.strip():
             try:
                 out.append((ipaddress.ip_network(s.strip(), strict=False), memo.strip()))
             except ValueError:
-                pass  # 잘못 적은 줄은 건너뜀(허용하지 않음)
+                pass
     return out
+
+
+def allowed_entries() -> list[tuple]:
+    """허용 목록의 (대역, 이름) 목록. 접속관리.json 우선, 없으면 예전 txt."""
+    if ACCESS_JSON.exists():
+        key = str(ACCESS_JSON)
+        try:
+            entries = _entries_from_json()
+            _LAST_GOOD[key] = entries
+            return entries
+        except (ValueError, OSError):
+            return _LAST_GOOD.get(key, [])  # 잘못 저장했으면 직전에 제대로 읽은 목록, 그것도 없으면 모두 막음
+    if ALLOW_FILE.exists():
+        return _entries_from_txt()
+    return []
 
 
 def allowed_networks() -> list:
