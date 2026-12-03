@@ -2009,7 +2009,7 @@ def render_check_page(data: dict[str, object], summary: dict) -> None:
 
 
 # ============================================================================ 대화형 분석 도우미판 화면 구성
-from assistant import Assistant, load_cities75, polish, TOOLS, ASK_OTHER, LLM_MODEL, LLM_LABEL  # noqa: E402
+from assistant import Assistant, load_cities75, polish, TOOLS, ASK_OTHER, LLM_MODEL, LLM_LABEL, OUTSIDE, outside_text  # noqa: E402
 import pipeline as pl  # noqa: E402
 
 USER_VIEWS = ["우리 시 진단", "비교·발굴", "관리자"]
@@ -2048,13 +2048,21 @@ def awaited_reply(asst: Assistant, data: dict, kind: str, q: str, org: str, poli
     if city and city == org:
         st.session_state["asst_await"] = kind
         return {"role": "assistant", "text": f"{org}는 지금 선택한 기관입니다. 다른 기관을 입력해주세요. 예시 : OO시", "route": {"tool": kind}}
+    if city and city not in (allowed := asst.allowed_cities()):
+        st.session_state["asst_await"] = kind
+        return {"role": "assistant", "text": outside_text(city, allowed) + " 지금 비교할 기관이 있으면 " + ASK_OTHER,
+                "route": {"tool": "none", "reason": f"{OUTSIDE}({city})"}}
     if city:
         st.session_state.pop("asst_await", None)
         return pair_reply(asst, kind, org, city, polish_on)
     r = asst.route(q, org, use_llm=False)
+    if r.reason.startswith(OUTSIDE):
+        st.session_state["asst_await"] = kind
+        return {"role": "assistant", "text": outside_text(r.reason[len(OUTSIDE) + 1:-1], asst.allowed_cities()) + " 지금 비교할 기관이 있으면 " + ASK_OTHER,
+                "route": {"tool": "none", "reason": r.reason}}
     if r.tool in ("none", "compare", "discover") and not r.other_city:
         st.session_state["asst_await"] = kind
-        return {"role": "assistant", "text": "시 75곳 목록에서 그 기관을 찾지 못했습니다. " + ASK_OTHER, "route": {"tool": kind}}
+        return {"role": "assistant", "text": "비교할 수 있는 기관(주관기관 4개 시·데이터목록을 올린 기관)에서 그 기관을 찾지 못했습니다. " + ASK_OTHER, "route": {"tool": kind}}
     st.session_state.pop("asst_await", None)  # 다른 질문을 하면 기관 입력 대기는 끝냄
     return assistant_reply(asst, data, q, None, org, polish_on)
 
@@ -2840,7 +2848,10 @@ def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, 
     msg: dict = {"role": "assistant", "route": {"tool": r.tool, "via": r.via, "my": r.my_city, "other": r.other_city, "category": r.category, "steps": r.steps,
                                                 "data": r.data_name, "reason": r.reason}}
     texts, table, nav, follow = [], None, None, []
-    if r.tool == "none":
+    if r.tool == "none" and r.reason.startswith(OUTSIDE):
+        texts.append(outside_text(r.reason[len(OUTSIDE) + 1:-1], asst.allowed_cities()))
+        follow = SUGGEST[:3]
+    elif r.tool == "none":
         texts.append(("요청하신 내용은 도우미 기능 밖입니다. " + ("이 도우미는 데이터 값(통계 수치·품질·결측 등)을 보지 않고, 데이터 목록(메타정보)으로 분야별 보유 상태만 진단합니다. " if ("품질" in r.reason or "값" in r.reason) else ("정책·입지 조언은 하지 않고 데이터 보유 상태를 안내합니다. " if "조언" in r.reason else "")))
                      + "현황 조회·칸 근거·비교·발굴·반영·보고서 중에서 골라 질문해 주세요.")
         follow = SUGGEST[:3]

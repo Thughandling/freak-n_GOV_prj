@@ -26,6 +26,21 @@ LLM_THREADS = max(2, min(6, __import__("os").cpu_count() or 6))  # 최대 6코�
 ASK_OTHER = "비교대상 기관을 입력해주세요. 예시 : OO시"
 TOOLS = {"status": "현황 조회", "evidence": "칸 근거", "compare": "비교", "discover": "발굴", "apply": "반영", "report": "보고서"}
 MY_CITIES = ["구리시", "양산시", "보령시", "순천시"]
+OUTSIDE = "주관기관 외 기관"  # Route.reason 머리말 — 도우미가 다루지 않는 기관을 물었을 때
+
+
+def _josa(word: str, with_final: str, without_final: str) -> str:
+    """앞말 받침에 따라 조사를 고른다(예: 김해시는 · 횡성군은)."""
+    ch = word[-1] if word else "가"
+    return with_final if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 else without_final
+
+
+def outside_text(name: str, allowed: list[str]) -> str:
+    """주관기관 4개 시·목록을 올린 기관이 아닌 기관을 물었을 때의 안내(12-03: 11-28 시 75곳 비교 자료로 답하던 것을 막음)."""
+    extra = [c for c in allowed if c not in MY_CITIES]
+    scope = "주관기관 4개 시(" + "·".join(MY_CITIES) + ")" + (f"와 데이터목록을 올린 기관({'·'.join(extra)})" if extra else "와 데이터목록을 올린 기관")
+    return (f"{name}{_josa(name, '은', '는')} 도우미가 다루는 기관이 아닙니다. 도우미는 {scope}에 대해서만 답합니다. "
+            f"{name}{_josa(name, '과', '와')} 비교하려면 대시보드 「⑤ 기관 비교」의 「목록에 없는 기관과 비교하려면」에서 기관명을 입력하고 그 기관의 데이터목록을 먼저 올려 주세요.")
 APP = Path(__file__).resolve().parent
 
 GOAL_ALIAS = [("책임있는 자원 사용", ["책임있는 자원 사용", "책임 있는 자원 사용", "책임있는자원", "자원 사용", "자원사용", "자원이용", "자원"]),
@@ -67,6 +82,18 @@ class Assistant:
         self.data = data
         self.cities = sorted(cities75, key=len, reverse=True)
         self.names = {c: data["inventory"][data["inventory"]["city"].eq(c)]["name"].dropna().astype(str).tolist() for c in MY_CITIES}
+
+    @staticmethod
+    def allowed_cities() -> list[str]:
+        """도우미가 답하는 기관 = 화면 「⑤ 기관 비교」와 같은 기준: 주관기관 4개 시 + 사용자가 기관명을 입력해 목록을 올린 기관.
+        city_compare_data에는 11-28 시 75곳 분석 자료가 남아 있으나, 이름 인식에만 쓰고 답에는 쓰지 않는다."""
+        from city_compare import load
+        try:
+            from pipeline import ORG_REGION
+        except Exception:
+            ORG_REGION = "기관 등록"
+        items = load()[0]
+        return MY_CITIES + sorted(set(items.loc[items["소속광역"].eq(ORG_REGION), "시"]) - set(MY_CITIES))
 
     def resolve_city(self, q: str) -> str | None:
         s = re.sub(r"[\s「」\"'.,!?]|(이요|요|입니다|이에요|예요|으로|로|랑|이랑|하고|와|과|이요)$", "", q.strip())
@@ -160,7 +187,7 @@ class Assistant:
             for c, role in cities:
                 if c == my and (ours or role != "other"):
                     continue                                 # 「우리 시(=선택 기관)」를 다시 말한 경우
-                if role == "other" or ours or c not in MY_CITIES:
+                if role == "other" or ours or c not in MY_CITIES or (role == "with" and len(cities) == 1):  # 「양산시랑 비교해줘」 → 선택 기관과 양산시 비교
                     other = other or c
                 else:
                     my = c
@@ -180,6 +207,11 @@ class Assistant:
                 cand = m.group(1).strip()
                 dname = self.match_name(cand, my) or cand
         r = Route(tool="none", my_city=my, other_city=other, category=cat, data_name=dname)
+        allowed = self.allowed_cities()
+        outside = [c for c, _ in cities if c not in allowed]
+        if outside:                                          # 4개 시·목록을 올린 기관 밖 → 어떤 기능도 실행하지 않음(반영도 막음: 올린 목록이 선택 기관에 섞이지 않게)
+            r.other_city = None
+            r.reason = f"{OUTSIDE}({outside[0]})"; return r
         if any(k in s for k in map(squash, QUALITY_ASK)):
             r.reason = "데이터 값 품질 진단 요청(범위 밖)"; return r
         if any(k in s for k in OUT_OF_SCOPE):
@@ -329,6 +361,7 @@ class Assistant:
 
     def compare(self, my: str, other: str | None) -> dict:
         if not other: return {"text": ASK_OTHER, "facts": {}, "await": "compare"}
+        if other not in (allowed := self.allowed_cities()): return {"text": outside_text(other, allowed), "facts": {}}
         p = self._pair(my, other)
         text = self._pair_text(my, other, p, "compare", 3)
         table = p["iss"].reset_index().rename(columns={"issue": "이슈", "my": f"{my} 구성비(%)", "other": f"{other} 구성비(%)", "d": "차이(%p)"}).round(1).sort_values("차이(%p)")
@@ -337,9 +370,10 @@ class Assistant:
                 "followups": [f"{other}보다 부족한 분야 채우려면?"]}
 
     def discover_peers(self, my: str, category: str | None = None) -> dict:
-        """비교 시 없이 「다른 시들」 기준: 우리 시는 적고(2건 이하) 다른 시들은 많이 가진 칸 + 다른 시들이 쓰는 데이터."""
+        """비교 시 없이 「다른 기관」 기준: 우리 시는 적고(2건 이하) 다른 기관은 많이 가진 칸 + 다른 기관이 쓰는 데이터.
+        다른 기관 = 주관기관 4개 시 + 목록을 올린 기관만(12-03: 시 75곳 자료로 답하던 것을 막음)."""
         from city_compare import load, long_links
-        items, cells, _ = load(); links = long_links(items); n = items["시"].nunique()
+        items, cells, _ = load(); items = items[items["시"].isin(self.allowed_cities())]; links = long_links(items); n = items["시"].nunique()
         held = links.drop_duplicates(["시", "칸"]).groupby("칸").size() / n
         mine = links[links["시"].eq(my)].groupby("칸").size()
         df = cells.set_index("code")[["goal", "issue", "ksa"]].copy(); df["rate"] = (held.reindex(df.index).fillna(0) * 100).round(0); df["my_n"] = mine.reindex(df.index).fillna(0).astype(int)
@@ -349,23 +383,24 @@ class Assistant:
         rows = []
         for code, r in cand.head(5).iterrows():
             top = others[others["칸"] == code].groupby("이름키").agg(데이터명=("데이터명", "first"), 시수=("시", "nunique")).sort_values("시수", ascending=False).head(3)
-            rows.append({"카테고리": r["cat"], f"{my} 건수": int(r["my_n"]), "보유 시 비율(%)": int(r["rate"]), "다른 시들이 쓰는 데이터": " · ".join(f"{a}({b}곳)" for a, b in zip(top["데이터명"], top["시수"])) or "-"})
+            rows.append({"카테고리": r["cat"], f"{my} 건수": int(r["my_n"]), "보유 기관 비율(%)": int(r["rate"]), "다른 기관이 쓰는 데이터": " · ".join(f"{a}({b}곳)" for a, b in zip(top["데이터명"], top["시수"])) or "-"})
         table = pd.DataFrame(rows)
-        if table.empty: return {"text": f"**{my}에서 다른 시들보다 눈에 띄게 적은 카테고리는 없습니다.**", "facts": {}}
+        if table.empty: return {"text": f"**{my}에서 다른 기관보다 눈에 띄게 적은 카테고리는 없습니다.**", "facts": {}}
         head = table.iloc[0]
         if category:
-            L = [f"**{my} 「{category}」 연결 데이터는 {int(head[f'{my} 건수'])}건이고, 시 {n}곳 중 {int(head['보유 시 비율(%)'])}%가 이 칸 데이터를 갖고 있습니다.**", ""]
+            L = [f"**{my} 「{category}」 연결 데이터는 {int(head[f'{my} 건수'])}건이고, {n}개 기관 중 {int(head['보유 기관 비율(%)'])}%가 이 칸 데이터를 갖고 있습니다.**", ""]
         else:
-            L = [f"**전국 시 {n}곳과 비교하면 {my}의 발굴 대상은 「{head['카테고리']}」 등 {len(cand)}개 카테고리입니다.**", "",
-                 f"- **기준**: KSA 지표가 있는 칸 중 {my}는 2건 이하이고, 시 25% 이상이 보유한 칸",
+            L = [f"**다른 기관 {n - 1}곳(주관기관 등)과 비교하면 {my}의 발굴 대상은 「{head['카테고리']}」 등 {len(cand)}개 카테고리입니다.**", "",
+                 f"- **기준**: KSA 지표가 있는 칸 중 {my}는 2건 이하이고, 기관 25% 이상이 보유한 칸",
                  f"- **발굴 대상**(상위 {len(table)}개):"]
         for i, r in enumerate(table.itertuples(index=False), 1):
-            L.append(f"   {i}. 「{r[0]}」 — {my} {r[1]}건 · 보유 시 {r[2]}%" + (f" · 다른 시들이 쓰는 데이터: {r[3]}" if r[3] != "-" else ""))
+            L.append(f"   {i}. 「{r[0]}」 — {my} {r[1]}건 · 보유 기관 {r[2]}%" + (f" · 다른 기관이 쓰는 데이터: {r[3]}" if r[3] != "-" else ""))
         L.append("- **다음 조치**: 내부에 같은 데이터가 있으면 도우미 「데이터 업로드」에서 엑셀로 추가하면 다시 진단됩니다.")
         return {"text": "\n".join(L), "facts": {"발굴": len(cand)}, "table": table, "nav": {"org": my, "view2": "우리 시 진단", "diag_sub": "확보 우선순위"}}
 
     def discover(self, my: str, other: str | None, category: str | None = None) -> dict:
         if not other: return self.discover_peers(my, category)
+        if other not in (allowed := self.allowed_cities()): return {"text": outside_text(other, allowed), "facts": {}}
         p = self._pair(my, other); table = p["rows"]
         if table.empty:
             return {"text": self._pair_text(my, other, p, "discover", 5), "facts": {}, "nav": {"view2": "비교·발굴", "my_city": my, "cmp_city": other, "cc_view": "많은 곳·적은 곳·발굴 대상"}}
