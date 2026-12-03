@@ -15,6 +15,7 @@ APP = Path(__file__).resolve().parents[1]
 os.chdir(APP)
 sys.path.insert(0, str(APP))
 os.environ.pop("KLID_APP_MODE", None)
+os.environ["KLID_QA_LOG_NOW"] = "0"  # 시험 답은 운영 대화기록 파일에 적지 않고 버퍼에서 바로 읽는다
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import qa_log  # noqa: E402

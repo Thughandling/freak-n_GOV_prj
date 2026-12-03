@@ -2899,14 +2899,24 @@ def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, 
 # 질문과 답을 세션 안에 모아 두었다가 도우미 창을 닫을 때 work/도우미_대화기록/ 에 적는다(qa_log.py 참조).
 import qa_log  # noqa: E402
 
-QA_LOG_DIR = pl.WORK / "도우미_대화기록"
+QA_LOG_DIR = Path(__import__("os").environ.get("KLID_QA_LOG_DIR") or pl.WORK / "도우미_대화기록")  # 시험 때만 다른 폴더로
 QA_SRC = qa_log.SRC
 _now = qa_log.now
 asst_job = qa_log.job
 
 
+# 답이 나올 때마다 바로 파일에 적는다(12-03 「각 사용자들이 질문하고 답한 내용이 로컬에 쌓이게」).
+# 시험(tests/scenario_catalog.py)은 KLID_QA_LOG_NOW=0 으로 운영 기록 파일을 건드리지 않는다.
+QA_SAVE_NOW = __import__("os").environ.get("KLID_QA_LOG_NOW", "1") == "1"
+
+
 def asst_log(job: dict, msg: dict, org: str) -> None:
-    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER)
+    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info())
+    if QA_SAVE_NOW:
+        try:
+            asst_log_flush()
+        except OSError:
+            pass  # 파일에 못 적으면 버퍼에 남아 창을 닫을 때 다시 적는다
 
 
 def asst_log_flush() -> int:
@@ -2919,7 +2929,7 @@ def render_assistant(data: dict, org: str) -> None:
     with st.container():
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
             st.caption("질문하면 정해진 분석 기능(현황·근거·비교·발굴·반영·보고서)을 실행하고 뒤의 대시보드를 해당 화면으로 옮깁니다. 숫자는 기능 결과 그대로이며, 문장 다듬기는 로컬 sLLM(Kanana 2.1B)이 합니다. "
-                       "질문과 답변은 도우미 개선을 위해 이 창을 닫을 때 기록 파일로 저장됩니다.")
+                       "질문과 답변은 도우미 개선을 위해 기록 파일로 저장됩니다.")
             polish_on = st.toggle("문장 다듬기(sLLM)", value=st.query_params.get("polish", "1") == "1", key="asst_polish")
         box = st.container(height=440)
         with box:
