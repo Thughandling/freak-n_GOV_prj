@@ -2009,7 +2009,7 @@ def render_check_page(data: dict[str, object], summary: dict) -> None:
 
 
 # ============================================================================ 대화형 분석 도우미판 화면 구성
-from assistant import Assistant, load_cities75, polish, TOOLS, ASK_OTHER  # noqa: E402
+from assistant import Assistant, load_cities75, polish, TOOLS, ASK_OTHER, LLM_MODEL, LLM_LABEL  # noqa: E402
 import pipeline as pl  # noqa: E402
 
 USER_VIEWS = ["우리 시 진단", "비교·발굴", "관리자"]
