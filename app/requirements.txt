@@ -1,0 +1,6 @@
+streamlit>=1.63,<1.64
+geopandas>=1.1
+pyogrio>=0.12
+altair>=6.0
+pandas>=3.0
+numpy>=2.0

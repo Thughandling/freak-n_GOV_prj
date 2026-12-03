@@ -1,0 +1,10 @@
+[
+ {"id":"R01","q":"동해 해안 안전 데이터 있어?","tool":"status","my_city":null,"other_city":null,"category":null,"steps":null,"note":"동해=지명 아님(점검 지적 3). 카테고리 문맥 없음 → 현황"},
+ {"id":"R02","q":"생활 데이터 통합 현황 알려줘","tool":"status","my_city":null,"other_city":null,"category":null,"steps":null,"note":"한 단어 별칭 오인식(점검 지적 4)"},
+ {"id":"R03","q":"인구가구 데이터 있는지 현황 보여줘","tool":"status","my_city":null,"other_city":null,"category":null,"steps":null,"note":"인구가구 ≠ 인구 값 질문(점검 지적 8)"},
+ {"id":"R04","q":"고양이 보호소 데이터는 어느 칸에 연결됐어?","tool":"evidence","my_city":null,"other_city":null,"category":null,"steps":null,"note":"고양이 ≠ 고양시"},
+ {"id":"R05","q":"구리 함량 기준 데이터 현황","tool":"status","my_city":null,"other_city":null,"category":null,"steps":null,"note":"구리(금속) ≠ 구리시 비교 대상 아님"},
+ {"id":"R06","q":"수원시랑 용인시 비교해줘","tool":"compare","my_city":null,"other_city":"수원시","category":null,"steps":null,"note":"우리 시는 4개 주관기관으로 한정(점검 지적 7) → 선택 기관 vs 수원시"},
+ {"id":"R07","q":"회복력 × 안전·보안 칸 생활안전 데이터 근거","tool":"evidence","my_city":null,"other_city":null,"category":"회복력 × 안전·보안","steps":null,"note":"앞에 나온 이슈 우선(점검 지적 4)"},
+ {"id":"R08","q":"양산시 환경 이동성 칸 왜 이래?","tool":"evidence","my_city":"양산시","other_city":null,"category":"환경보전 및 개선 × 이동성(이동서비스)","steps":null,"note":"「환경」만 써도 목표 인식"}
+]

@@ -1,0 +1,25 @@
+# 공개 저장소: 사용자 화면(8660) 코드만 올린다. 아래에 풀어 둔 것 말고는 모두 제외.
+# 제외(이 PC에만 보관): 기준 자료(app/pipeline_ref·design — ISO·KSA 원문 추출 포함), 기관 목록(app/city_compare_data·work),
+# 도우미 대화기록·업로드·모델 입력(work), 검토·평가·산출물(review·eval·output), 백업(_bak), 실행 로그
+/*
+!/.gitignore
+!/README.md
+!/대시보드_실행(재설계_8660).cmd
+!/app/
+
+/app/*
+!/app/*.py
+!/app/requirements.txt
+!/app/static/
+!/app/vendor/
+!/app/tests/
+
+# 앱 폴더 안이라도 올리지 않는 것
+/app/_streamlit_app_v3_원본.py
+/app/launch_dashboard.py
+/app/v4_ref/
+__pycache__/
+*.pyc
+*.jsonl
+*.parquet
+*.log

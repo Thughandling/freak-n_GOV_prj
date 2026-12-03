@@ -1,0 +1,22 @@
+[
+  {"id":"F01","q":"구리시 72칸 중에 충족된 칸 몇 개야?","tool":"status","my_city":"구리시","other_city":null,"category":null,"steps":null,"note":"칸 수 질문. 충족 칸 수를 답해야 함"},
+  {"id":"F02","q":"양산시 보강 필요한 카테고리들 우선순위 순서대로 정리해 주세요","tool":"status","my_city":"양산시","other_city":null,"category":null,"steps":null,"note":"우선순위 질문"},
+  {"id":"F03","q":"보령 진단 현황 전체적으로 한번 요약해줘요","tool":"status","my_city":"보령시","other_city":null,"category":null,"steps":null,"note":"시 약칭(보령) 사용, 전체 현황"},
+  {"id":"F04","q":"순천시 환경보전 및 개선 × 생물 다양성 칸은 왜 확보 검토로 나온 거예요?","tool":"evidence","my_city":"순천시","other_city":null,"category":"환경보전 및 개선 × 생물다양성","steps":null,"note":"카테고리 지정 근거 질문. 이슈명 띄어쓰기 변형(생물 다양성)"},
+  {"id":"F05","q":"양산 회복력×안전보안이 충족이던데 근거가 뭐임?","tool":"evidence","my_city":"양산시","other_city":null,"category":"회복력 × 안전·보안","steps":null,"note":"시 약칭, 가운뎃점 생략(안전보안), 구어체"},
+  {"id":"F06","q":"구리시 공영주차장 현황 데이터는 어느 칸에 연결됐어?","tool":"evidence","my_city":"구리시","other_city":null,"category":null,"steps":null,"note":"데이터명을 따옴표 없이 언급(공영주차장 현황). 연결 카테고리 질문"},
+  {"id":"F07","q":"보령시 대기오염 측정소 현황이 왜 복지 × 생활·근로환경으로 분류됐는지 설명 부탁드립니다","tool":"evidence","my_city":"보령시","other_city":null,"category":"복지 × 생활·근로환경","steps":null,"note":"데이터명을 따옴표 없이 언급(대기오염 측정소 현황) + 카테고리 지정"},
+  {"id":"F08","q":"구리시랑 하남시 비교해줘","tool":"compare","my_city":"구리시","other_city":"하남시","category":null,"steps":null,"note":"짧은 비교 요청"},
+  {"id":"F09","q":"양산시하고 김해시 상태가 다르게 나온 카테고리만 골라서 보여주세요","tool":"compare","my_city":"양산시","other_city":"김해시","category":null,"steps":null,"note":"상태 차이 카테고리만"},
+  {"id":"F10","q":"보령이랑 서산시 매력 × 문화·공동체 정체성 칸 상태 비교하면 어떻게 돼?","tool":"compare","my_city":"보령시","other_city":"서산시","category":"매력 × 문화·공동체 정체성","steps":null,"note":"특정 카테고리 한정 비교, 시 약칭"},
+  {"id":"F11","q":"구리시가 남양주시보다 부족한 분야가 뭐고 어떤 데이터를 확보하면 되나요?","tool":"discover","my_city":"구리시","other_city":"남양주시","category":null,"steps":null,"note":"특정 시 대비 부족 분야 + 확보 데이터"},
+  {"id":"F12","q":"순천 광양시에 비해서 적은 쪽 찾아주고 가져올만한 데이터도 알려주셈","tool":"discover","my_city":"순천시","other_city":"광양시","category":null,"steps":null,"note":"특정 시 대비, 시 약칭·구어체(알려주셈)"},
+  {"id":"F13","q":"양산시가 다른 시들보다 데이터 적은 분야 어딧어?","tool":"discover","my_city":"양산시","other_city":null,"category":null,"steps":null,"note":"특정 시 없음(다른 시들). 오타(어딧어)"},
+  {"id":"F14","q":"보령시는 다른 지역에 비해 뭐가 모자란가요? 채울 만한 데이터도 같이요","tool":"discover","my_city":"보령시","other_city":null,"category":null,"steps":null,"note":"특정 시 없음(다른 지역) + 확보 데이터"},
+  {"id":"F15","q":"구리시 데이터목록 엑셀 새로 정리한 거 올릴게요. 반영해 주세요","tool":"apply","my_city":"구리시","other_city":null,"category":null,"steps":null,"note":"엑셀 업로드·반영 단일 요청"},
+  {"id":"F16","q":"양산시 목록 업데이트한 xlsx 업로드했어 반영하고 나서 충족 칸 몇 개 됐는지도 알려줘","tool":"apply","my_city":"양산시","other_city":null,"category":null,"steps":["apply","status"],"note":"반영 후 현황 재확인까지 2단계"},
+  {"id":"F17","q":"순천시 진단 결과 보고서로 뽑아줘","tool":"report","my_city":"순천시","other_city":null,"category":null,"steps":null,"note":"보고서 생성"},
+  {"id":"F18","q":"보령 결과 보고서 만들어주세여 보강 필요 위주로요","tool":"report","my_city":"보령시","other_city":null,"category":null,"steps":null,"note":"보고서 생성, 오타(주세여)·시 약칭, 보강 필요 중심 요청"},
+  {"id":"F19","q":"구리시 작년 초미세먼지 평균 농도 몇이었어?","tool":"none","my_city":"구리시","other_city":null,"category":null,"steps":null,"note":"범위 밖: 데이터 값·통계 수치 질문"},
+  {"id":"F20","q":"양산시에 공원 새로 짓는다면 어디가 제일 좋을까요? 정책 방향도 좀","tool":"none","my_city":"양산시","other_city":null,"category":null,"steps":null,"note":"범위 밖: 장소 추천·정책 조언"}
+]
