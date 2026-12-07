@@ -2864,7 +2864,32 @@ def _rag_store():
     return rag_search.RagStore(pl.WORK / "도우미_RAG")
 
 
-def pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
+def unclassified_summary(asst: Assistant, city: str) -> str:
+    """기관의 분류되지 않은 데이터 건수와 사유별 건수(③ 분류 현황 화면의 「분류되지 않은 데이터 ○건」 줄과 같은 계산)."""
+    inv = asst.data["inventory"]; inv = inv[inv["city"].eq(city)]
+    if inv.empty:
+        return f"{city}의 진단 결과가 아직 없어 건수를 알려 드릴 수 없습니다. 데이터목록을 올려 진단한 뒤 확인해 주세요."
+    p = asst.data["pairs"]; linked = set(p[p["city"].eq(city) & p["linked"].eq(1)]["data_id"])
+    un = inv[~inv["data_id"].isin(linked)]
+    text = f"{city} 데이터목록 {len(inv):,}건 가운데 분류된 데이터는 {len(inv) - len(un):,}건, 분류되지 않은 데이터는 {len(un):,}건입니다."
+    if len(un) and "unclassified_reason" in un:
+        rs = un["unclassified_reason"].replace("", "주제를 알 수 있는 말이 없음").replace(REASON_LABEL).value_counts()
+        text += " 사유별로는 " + " · ".join(f"{k} {v:,}건" for k, v in rs.items()) + "입니다."
+    return text
+
+
+def fill_slots(text: str, asst: Assistant, q: str, org: str) -> str:
+    """고정 답의 빈칸 채우기. 기관을 말하지 않은 질문은 기준 기관으로 해석하고, 도우미가 다루는 기관 하나를 말했으면 그 기관으로 해석한다.
+    {기관명} = 지금 입력된 기관 · {대상기관} = 질문이 가리키는 기관 · {화면} = 지금 보는 화면 · {분류되지않은현황} = 대상 기관의 건수·사유별 건수."""
+    named = list(dict.fromkeys(c for c, _ in asst.find_cities(q) if c in asst.allowed_cities()))
+    target = named[0] if len(named) == 1 else org
+    if "{분류되지않은현황}" in text:
+        text = text.replace("{분류되지않은현황}", unclassified_summary(asst, target) if target else "기관명을 먼저 입력해 주세요.")
+    return (text.replace("{대상기관}", target or "(아직 입력되지 않음)").replace("{기관명}", org or "(아직 입력되지 않음)")
+                .replace("{화면}", PAGE_LABEL.get(st.session_state.get("page", ""), "") or "(알 수 없음)"))
+
+
+def qa_pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
     """고정 답 · 범위 밖 안내 · 되묻기 가운데 하나로 답할 수 있으면 메시지를, 아니면 None(기존 기능 선택으로)."""
     import pair_search
     t0 = time.time()
@@ -2883,8 +2908,8 @@ def pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
         st.session_state["asst_pair_wait"] = nxt
     if m is None:
         return None
-    if "{기관명}" in m["text"] or "{화면}" in m["text"]:  # 입력 정보 확인 쌍(12-07): 답의 빈칸을 지금 입력값으로 채운다
-        m = {**m, "text": m["text"].replace("{기관명}", org or "(아직 입력되지 않음)").replace("{화면}", PAGE_LABEL.get(st.session_state.get("page", ""), "") or "(알 수 없음)")}
+    if "{" in m["text"]:  # 답의 빈칸을 지금 입력값·기준 기관의 결과로 채운다(12-07)
+        m = {**m, "text": fill_slots(m["text"], asst, q, org)}
     return {"role": "assistant", "polish": None, "table": None, "sec": round(time.time() - t0, 1), **m}
 
 
@@ -2919,7 +2944,7 @@ def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, 
         if _s:
             return _s
     if PAIR_ON and not files:
-        _m = pair_reply(asst, q, org)
+        _m = qa_pair_reply(asst, q, org)
         if _m:
             return _m
     r = asst.route(q, org)
@@ -3126,7 +3151,9 @@ def render_assistant(data: dict, org: str) -> None:
                     else:
                         msgs.append(assistant_reply(asst, data, job["q"], job.get("file"), org, polish_on))
                 except Exception as e:
-                    msgs.append({"role": "assistant", "text": f"처리하지 못했습니다: {e}. 질문을 바꾸거나 양식에 맞는 엑셀(데이터목록 시트)인지 확인해 주세요.", "route": {"tool": None}})
+                    # 파일을 올린 경우에만 오류 내용을 보여 준다(서식 문제일 수 있음). 질문만 한 경우 프로그램 내부 오류 문구는 화면에 내지 않고 기록에만 남긴다(12-07).
+                    msgs.append({"role": "assistant", "text": f"처리하지 못했습니다: {e}. 양식에 맞는 엑셀(데이터목록 시트)인지 확인해 주세요." if job.get("file") else
+                                 "죄송합니다. 도우미 처리 중 오류가 생겨 답하지 못했습니다. 같은 질문을 다시 입력해 주세요. 계속되면 담당자에게 알려 주세요.", "route": {"tool": None, "reason": f"오류: {type(e).__name__}: {e}"}})
         for mm in msgs[n_before:]:  # 이번 질문에 붙은 답을 대화 기록에 모은다(창을 닫을 때 파일로 저장)
             if mm.get("role") == "assistant":
                 asst_log(job, mm, org)

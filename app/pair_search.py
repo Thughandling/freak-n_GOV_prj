@@ -284,6 +284,11 @@ def respond(bank: PairBank, asst, q: str, org: str, page: str | None, pending: d
     r = asst.route(q, org, use_llm=False)
     if r.reason.startswith(OUTSIDE):
         return None, None
+    rest = q
+    for c, _ in asst.find_cities(q):                       # 기관명만 입력한 경우(「순천시」)는 쌍 검색을 하지 않는다 — 저장된 예시의 기관명에 끌려 엉뚱한 안내가 나가던 문제(12-07)
+        rest = rest.replace(c, "").replace(c[:-1] if c.endswith("시") and len(c) >= 3 else c, "")
+    if asst.find_cities(q) and len(norm(rest)) <= 1:
+        return None, None
     d = decide2(bank, q, None, ctx={"page": page} if page else None)
     why = lambda: f"{d['group']} {d['score']:.2f}"
     func = bool(asst.find_cities(q) or r.category)
@@ -319,5 +324,8 @@ def respond(bank: PairBank, asst, q: str, org: str, page: str | None, pending: d
         return None, None
     if d["action"] == "answer":
         return mk(by_group[d["group"]]["answer"] + (("\n\n" + d["note"]) if d.get("note") else ""), f"고정 답 {why()}" + (f" · {d['via']}" if d.get("via") else "")), None
+    if d.get("kind") == "후보":                             # 보기 글에 저장된 예시의 기관명이 섞여 나가지 않게 한다(12-07): 같은 쌍의 기관명 없는 표현으로 바꿔 보여 준다
+        neutral = lambda g, t: next((e["text"] for e in bank.entries if (e.get("group") or e["pair_id"]) == g and not asst.find_cities(e["text"])), t) if asst.find_cities(t) else t
+        d = {**d, "options": [neutral(g, t) if g else t for t, g in zip(d["options"], list(d["option_groups"]) + [None])]}
     opts = dict(zip(d["options"], list(d["option_groups"]) + [None]))
     return mk(d["message"].split(" 1) ")[0] + "\n\n" + "\n".join(f"- {o}" for o in d["options"]), f"되물음({d['kind']}) {why()}", list(d["options"])), opts
