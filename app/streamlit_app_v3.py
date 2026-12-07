@@ -5,6 +5,7 @@ from pathlib import Path
 import datetime as dt
 import html
 import json
+import re
 import time
 import zlib
 
@@ -66,6 +67,11 @@ st.set_page_config(
     page_icon=":material/dataset:",
     layout="wide",
 )
+# 브라우저 자동 번역 차단(12-07): 페이지 언어가 영어로 표시돼 있어 Chrome·Edge 번역이 켜지면 사용자가 친 질문과 도우미 답 글이 화면에서 바뀌어 보인다
+# (예: 「뭔데」 → 「무슨데」). 서버가 받은 질문은 그대로이지만 화면 글이 달라지면 안 되므로 페이지를 한국어 · 번역 금지로 표시한다.
+import streamlit.components.v1 as _stc  # noqa: E402
+_stc.html("""<script>(function(){try{var d=window.parent.document;d.documentElement.lang='ko';d.documentElement.setAttribute('translate','no');
+d.documentElement.classList.add('notranslate');if(!d.querySelector('meta[name="google"]')){var m=d.createElement('meta');m.name='google';m.content='notranslate';d.head.appendChild(m);}}catch(e){}})();</script>""", height=0)
 
 try:  # 로컬 전용 모듈(공개 저장소에는 없음)
     import access_guard  # noqa: E402
@@ -2839,9 +2845,83 @@ def report_bytes(data: dict, city: str) -> bytes:
     return build_report_html(city, diagnosis, data["inventory"], data["duplicates"], svg).encode("utf-8")  # type: ignore[arg-type]
 
 
+# 쌍 검색(12-04 시험): KLID_PAIR_SEARCH=1 일 때만 켠다(모델 시험 화면 8663). 꺼져 있으면 아래 코드는 아무 일도 하지 않는다.
+PAIR_ON = __import__("os").environ.get("KLID_PAIR_SEARCH") == "1"
+
+
+@st.cache_resource(show_spinner=False)
+def _pair_bank():
+    import pair_search
+    return pair_search.load_store(pl.WORK / "도우미_쌍")
+
+
+RAG_ON = PAIR_ON and __import__("os").environ.get("KLID_RAG") == "1"  # 재순위 확인 + 문서 조각 검색·생성(12-04 시험)
+
+
+@st.cache_resource(show_spinner=False)
+def _rag_store():
+    import rag_search
+    return rag_search.RagStore(pl.WORK / "도우미_RAG")
+
+
+def pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
+    """고정 답 · 범위 밖 안내 · 되묻기 가운데 하나로 답할 수 있으면 메시지를, 아니면 None(기존 기능 선택으로)."""
+    import pair_search
+    t0 = time.time()
+    pending = st.session_state.pop("asst_pair_wait", None)
+    try:
+        verify = rag = rescue = None
+        if RAG_ON:
+            import rag_search
+            store = _rag_store()
+            verify, rag = (lambda d, q_: rag_search.verify_pair(store.rr, d, q_)), (lambda q_: rag_search.answer(store, q_))
+            rescue = lambda d, q_: rag_search.rescue_pair(store.rr, d, q_)
+        m, nxt = pair_search.respond(_pair_bank(), asst, q, org, st.session_state.get("page"), pending, verify, rag, rescue)
+    except Exception:
+        return None  # 쌍 저장소·임베딩을 못 쓰면 기존 흐름 그대로
+    if nxt:
+        st.session_state["asst_pair_wait"] = nxt
+    if m is None:
+        return None
+    if "{기관명}" in m["text"] or "{화면}" in m["text"]:  # 입력 정보 확인 쌍(12-07): 답의 빈칸을 지금 입력값으로 채운다
+        m = {**m, "text": m["text"].replace("{기관명}", org or "(아직 입력되지 않음)").replace("{화면}", PAGE_LABEL.get(st.session_state.get("page", ""), "") or "(알 수 없음)")}
+    return {"role": "assistant", "polish": None, "table": None, "sec": round(time.time() - t0, 1), **m}
+
+
+TOOL_LABELS = {**TOOLS, "pair": "화면·기준 안내", "session": "입력 정보 확인"}  # 답 아래 회색 줄 · 대화기록에 쓰는 기능 이름
+_SESSION_ORG = re.compile(r"(우리|내|제|저희|지금|현재|입력한|입력된|넣은|선택한|선택된|기준|여기|이)\s*(시|기관|지자체|도시|곳)\s*(의\s*)?(이름|명칭)"       # 「우리 시 이름」처럼 묻는 말이 없어도
+                          r"|(우리|내|제|저희|지금|현재|입력한|입력된|넣은|선택한|선택된|기준)\s*(시|기관|지자체|도시)\s*(이|은|는|가|을|를)?\s*(뭐|뭔|뭘|무엇|무슨|어디|어딘|누구|알려|말해)"
+                          r"|기관\s*(명|이름)|(시|지자체|도시)\s*(이름|명칭)|(지금|현재|입력한|입력된|선택한|선택된|기준)\s*(시|기관|지자체)\s*(은|는|이)?\s*\??$|내가\s*(입력|넣|친|적|쓴)[^?]{0,8}(기관|시|이름)|어느\s*(시|기관)\s*(로|으로|를|을|꺼|거)?\s*(보고|설정|입력|되어|돼|야|인|지)")
+_SESSION_PAGE = re.compile(r"(지금|현재|여기|내가)[^?]{0,10}(무슨|어느|어떤|몇\s*번)\s*화면|(지금|현재)\s*(보고\s*있는\s*)?화면\s*(이|은|는)?\s*(뭐|뭔|무엇|어디)")
+_SESSION_NOT = re.compile(r"현황|비교|데이터|자료|칸|카테고리|부족|우선|보고서|반영|목록|분류|진단|왜|잘못|오타|틀[렸리]|바꾸|바꿔|고치|고쳐|수정|비워|엑셀|서식|양식|다른\s*(시|기관)|시청|구청|군청")
+PAGE_LABEL = {"입력": "①② 기관명 · 데이터목록", "분류 현황": "③ 분류 현황", "공백 진단": "④ 공백 진단·확보 우선순위", "기관 비교": "⑤ 기관 비교"}
+
+
+def session_reply(q: str, org: str) -> dict | None:
+    """사용자가 입력한 정보(기관명 · 지금 보는 화면)를 되묻는 질문에는 입력값 그대로 답한다(12-07 사용자 지시: 입력받은 정보는 다시 알려 줄 수 있어야 함)."""
+    if len(q) > 40 or _SESSION_NOT.search(q):
+        return None
+    page = PAGE_LABEL.get(st.session_state.get("page", ""), "")
+    if _SESSION_ORG.search(q):
+        text = (f"지금 입력된 기관은 **{org}**입니다." + (f" 지금 보고 계신 화면은 「{page}」입니다." if page else "") + " 기관을 바꾸려면 「①② 기관명 · 데이터목록」 화면의 ① 기관명 칸에 다시 입력하고 [확인]을 눌러 주세요.") if org else             "아직 기관명이 입력되지 않았습니다. 「①② 기관명 · 데이터목록」 화면의 ① 기관명 칸에 기관명을 입력하고 [확인]을 눌러 주세요."
+    elif _SESSION_PAGE.search(q) and page:
+        text = f"지금 보고 계신 화면은 「{page}」" + (f"이고, 입력된 기관은 **{org}**입니다." if org else "입니다.")
+    else:
+        return None
+    return {"role": "assistant", "polish": None, "table": None, "sec": 0.0, "text": text, "followups": [], "route": {"tool": "session", "via": "규칙", "my": org, "reason": "입력 정보 확인"}}
+
+
 def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, org: str, polish_on: bool) -> dict:
     files = [file_path] if file_path else None
     t0 = time.time()
+    if not files:
+        _s = session_reply(q, org)
+        if _s:
+            return _s
+    if PAIR_ON and not files:
+        _m = pair_reply(asst, q, org)
+        if _m:
+            return _m
     r = asst.route(q, org)
     if files:
         r.tool, r.via = "apply", "rule"
@@ -2928,7 +3008,7 @@ QA_SAVE_NOW = __import__("os").environ.get("KLID_QA_LOG_NOW", "1") == "1"
 
 
 def asst_log(job: dict, msg: dict, org: str) -> None:
-    qa_log.add(st.session_state, job, msg, org, TOOLS, ASK_OTHER, extra=access_guard.access_info() if access_guard is not None else None, llm=LLM_MODEL)
+    qa_log.add(st.session_state, job, msg, org, TOOL_LABELS, ASK_OTHER, extra=access_guard.access_info() if access_guard is not None else None, llm=LLM_MODEL)
     if QA_SAVE_NOW:
         try:
             asst_log_flush()
@@ -2969,7 +3049,7 @@ def render_assistant(data: dict, org: str) -> None:
                                                                       "q": "반영 실행", "src": QA_SRC["apply"], "ts": _now()})
                                 st.rerun()
                         meta = m.get("route", {})
-                        bits = [TOOLS.get(meta.get("tool"), "범위 밖") if meta.get("tool") else ""]
+                        bits = [TOOL_LABELS.get(meta.get("tool"), "범위 밖") if meta.get("tool") else ""]
                         if meta.get("via") == "llm": bits.append("기능 선택: sLLM")
                         if m.get("polish"): bits.append(f"문장 다듬기 {'적용' if m['polish']['ok'] else '미적용(숫자 검증 실패·규칙 문장 사용)'} {m['polish']['sec']}초")
                         if m.get("sec") is not None: bits.append(f"응답 {m['sec']}초")
