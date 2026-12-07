@@ -2878,11 +2878,78 @@ def unclassified_summary(asst: Assistant, city: str) -> str:
     return text
 
 
+_QTY = re.compile(r"몇|얼마|숫자|건수|개수|수치|\d")
+_CARD = {  # 화면 위쪽 요약 숫자의 이름 → 어느 화면의 값인지
+    "③": re.compile(r"분류된 데이터|카테고리 연결|데이터가 있는 카테고리|빈 카테고리|분류되지 않음|요약 숫자 네 개"),
+    "④": re.compile(r"충족 카테고리|데이터 충족도|추가 확보 필요 데이터"),
+    "⑤": re.compile(r"비교 대상이 더 많은 카테고리|요약 숫자 세 개"),
+}
+
+
+def screen_values(asst: Assistant, screen: str, city: str, cmp: str | None = None) -> str:
+    """③ ④ ⑤ 화면 위쪽 요약 숫자를 그 화면과 같은 계산으로 낸다. 결과가 없으면 빈 문자열."""
+    if screen == "③":
+        inv = asst.data["inventory"]; inv = inv[inv["city"].eq(city)]
+        if inv.empty:
+            return ""
+        p = asst.data["pairs"]; links = p[p["city"].eq(city) & p["linked"].eq(1)]
+        linked_n = int(links["data_id"].nunique()); filled = int(links.groupby(["goal", "issue"]).ngroups)
+        return (f"지금 {city}의 값은 데이터목록 {len(inv):,}건 · 분류된 데이터 {linked_n:,}건(분류되지 않음 {len(inv) - linked_n:,}건) · "
+                f"카테고리 연결 {len(links):,}건(데이터목록 1건당 {len(links) / max(len(inv), 1):.1f}개) · 데이터가 있는 카테고리 {filled} / 72(빈 카테고리 {72 - filled}개)입니다.")
+    if screen == "④":
+        d = asst.data["diagnosis"]; d = d[d["city"].eq(city)]
+        if d.empty:
+            return ""
+        c = d["status"].value_counts(); n_ok = int(c.get("충족", 0))
+        n = asst.data["needs"]; miss = n[n["city"].eq(city) & n["held"].astype(int).eq(0)]
+        est = int(miss["held_level"].eq("보유 추정").sum()) if "held_level" in miss else 0
+        return (f"지금 {city}의 값은 충족 카테고리 {n_ok} / {len(d)}(데이터 충족도 {fmt_pct(n_ok / max(len(d), 1))}) · 보강 필요 {int(c.get('보강 필요', 0))}개 · 확보 검토 {int(c.get('확보 검토', 0))}개 · "
+                f"추가 확보 필요 데이터 {len(miss):,}종(그중 핵심 {int(miss['core'].astype(int).eq(1).sum()):,}종 · 항목 확인 필요 {est:,}종)입니다.")
+    if screen == "⑤" and cmp and cmp != city:
+        items, cells, _ = cc_load(); links = cc_links(items)
+        if not ({city, cmp} <= set(items["시"])):
+            return ""
+        a = cc_matrix(links, cells, city).set_index("code")["건수"]; b = cc_matrix(links, cells, cmp).set_index("code")["건수"]
+        more = b > a
+        return (f"지금 값은 우리 기관 {city} {int((items['시'] == city).sum()):,}건(데이터가 있는 카테고리 {int((a > 0).sum())} / 72) · 비교 대상 {cmp} {int((items['시'] == cmp).sum()):,}건(데이터가 있는 카테고리 {int((b > 0).sum())} / 72) · "
+                f"비교 대상이 더 많은 카테고리 {int(more.sum())}개(그중 우리 기관 0건 {int((more & (a == 0)).sum())}개)입니다.")
+    return ""
+
+
+def add_values(text: str, asst: Assistant, q: str, org: str) -> str:
+    """화면 숫자를 설명하는 고정 답에 그 숫자의 지금 값을 덧붙인다(12-07). 질문이 숫자·건수를 물었고, 답이 그 화면의 요약 숫자 이름을 말할 때만.
+    기관을 말하지 않은 질문은 기준 기관, 도우미가 다루는 기관 하나를 말했으면 그 기관의 값."""
+    if not _QTY.search(q) or "지금 " + (org or "") in text or "{" in text:
+        return text
+    named = list(dict.fromkeys(c for c, _ in asst.find_cities(q) if c in asst.allowed_cities()))
+    target = named[0] if len(named) == 1 else org
+    if not target:
+        return text
+    add = []
+    scr = next((k for k in ("⑤", "④", "③") if _CARD[k].search(text)), None)  # ④ ⑤ 답도 ③의 숫자 이름을 함께 말하므로 뒤 화면부터 본다
+    if scr:
+        try:
+            v = screen_values(asst, scr, target, st.session_state.get("cmp_city"))
+        except Exception:
+            v = ""
+        if v:
+            add.append(v)
+    return text + ("\n\n" + "\n\n".join(add) if add else "")
+
+
 def fill_slots(text: str, asst: Assistant, q: str, org: str) -> str:
     """고정 답의 빈칸 채우기. 기관을 말하지 않은 질문은 기준 기관으로 해석하고, 도우미가 다루는 기관 하나를 말했으면 그 기관으로 해석한다.
     {기관명} = 지금 입력된 기관 · {대상기관} = 질문이 가리키는 기관 · {화면} = 지금 보는 화면 · {분류되지않은현황} = 대상 기관의 건수·사유별 건수."""
     named = list(dict.fromkeys(c for c, _ in asst.find_cities(q) if c in asst.allowed_cities()))
     target = named[0] if len(named) == 1 else org
+    if "{분류현황값}" in text:
+        text = text.replace("{분류현황값}", (screen_values(asst, "③", target) if target else "") or f"{target or '기관'}의 분류 결과가 아직 없습니다. 데이터목록을 올려 진단한 뒤 확인해 주세요.")
+    if "{진단현황값}" in text:
+        text = text.replace("{진단현황값}", (screen_values(asst, "④", target) if target else "") or f"{target or '기관'}의 진단 결과가 아직 없습니다. 데이터목록을 올려 진단한 뒤 확인해 주세요.")
+    if "{데이터출처현황}" in text:
+        inv = asst.data["inventory"]; inv = inv[inv["city"].eq(target)] if target else inv.head(0)
+        text = text.replace("{데이터출처현황}", (f"{target} 진단에는 데이터목록 {len(inv):,}건을 썼습니다. 출처별로는 " + " · ".join(f"{k} {v:,}건" for k, v in inv["source"].value_counts().items()) + "입니다.")
+                            if len(inv) else f"{target or '기관'}의 데이터목록이 아직 없습니다. 「①② 기관명 · 데이터목록」에서 목록을 올려 주세요.")
     if "{분류되지않은현황}" in text:
         text = text.replace("{분류되지않은현황}", unclassified_summary(asst, target) if target else "기관명을 먼저 입력해 주세요.")
     return (text.replace("{대상기관}", target or "(아직 입력되지 않음)").replace("{기관명}", org or "(아직 입력되지 않음)")
@@ -2912,6 +2979,8 @@ def qa_pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
         st.session_state["asst_pair_wait"] = nxt
     if m is None:
         return None
+    if "고정 답" in m["route"]["reason"]:  # 화면 숫자를 설명하는 답에는 그 숫자의 지금 값을 덧붙인다(12-07)
+        m = {**m, "text": add_values(m["text"], asst, q, org)}
     if "{" in m["text"]:  # 답의 빈칸을 지금 입력값·기준 기관의 결과로 채운다(12-07)
         m = {**m, "text": fill_slots(m["text"], asst, q, org)}
     return {"role": "assistant", "polish": None, "table": None, "sec": round(time.time() - t0, 1), **m}
@@ -2940,6 +3009,29 @@ def session_reply(q: str, org: str) -> dict | None:
     return {"role": "assistant", "polish": None, "table": None, "sec": 0.0, "text": text, "followups": [], "route": {"tool": "session", "via": "규칙", "my": org, "reason": "입력 정보 확인"}}
 
 
+_MAP_REQ = re.compile(r"분류\s*지도|현황\s*지도|분류\s*현황|72\s*칸|^\s*(우리\s*시\s*)?현황"
+                      r"|전반적|전체적으로|잘\s*하고\s*있|(지금|현재)\s*상태|어떤\s*상태")   # 뒤 줄: 현황을 묻는 일상 말투(「전반적으로 어떤지 한번 봐줘」가 불만 응대 답으로 가던 문제, 12-07)
+_MAP_NOT = re.compile(r"뭐|뭘|뭔|무슨|무엇|뜻|의미|이란|어떻게|왜|차이|어디|색|숫자|몇|안\s*나|않|다운|엑셀|탭|표")
+
+
+def map_request(q: str) -> bool:
+    """「분류지도」「분류지도를 보여줘」「현황」처럼 현황·분류 지도를 보여 달라는 짧은 요청(12-07 사용자 지시: 현황 요약으로 인지되면 분류 지도를 띄운다).
+    뜻·방법·까닭을 묻는 질문은 제외한다(그런 질문은 설명으로 답한다)."""
+    return len(q) <= 25 and bool(_MAP_REQ.search(q)) and not _MAP_NOT.search(q)
+
+
+def chat_map_svg(asst: Assistant, city: str) -> str | None:
+    """도우미 대화에 띄울 72개 카테고리 분류 지도(③ 분류 현황의 지도와 같은 계산 · 같은 그림). 분류 결과가 없으면 None."""
+    p_ = asst.data["pairs"]; links = p_[p_["city"].eq(city) & p_["linked"].eq(1)]
+    if links.empty:
+        return None
+    counts = links.groupby(["goal", "issue"]).size().to_dict()
+    cells = {(g, i): heat_cell(int(counts.get((g, i), 0)), 1) for g in GOALS for i in ISSUES}
+    svg = v3_grid_svg(cells, None, None, {g: f"{sum(int(counts.get((g, i), 0)) for i in ISSUES):,}건" for g in GOALS},
+                      {i: f"{sum(int(counts.get((g, i), 0)) for g in GOALS):,}건" for i in ISSUES}, MAP_W)
+    return svg if "xmlns=" in svg else svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1)
+
+
 def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, org: str, polish_on: bool) -> dict:
     files = [file_path] if file_path else None
     t0 = time.time()
@@ -2947,11 +3039,17 @@ def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, 
         _s = session_reply(q, org)
         if _s:
             return _s
-    if PAIR_ON and not files:
+    forced = False
+    if not files and map_request(q):                        # 지도·현황을 보여 달라는 요청은 용어 설명·sLLM 기능 선택으로 보내지 않고 현황 조회로 답한다
+        _r = asst.route(q, org, use_llm=False)
+        forced = not _r.reason.startswith(OUTSIDE) and _r.tool in ("none", "status") and bool(_r.my_city)
+    if PAIR_ON and not files and not forced:
         _m = qa_pair_reply(asst, q, org)
         if _m:
             return _m
-    r = asst.route(q, org)
+    r = _r if forced else asst.route(q, org)
+    if forced:
+        r.tool, r.via, r.steps = "status", "rule", ["status"]
     if files:
         r.tool, r.via = "apply", "rule"
     msg: dict = {"role": "assistant", "route": {"tool": r.tool, "via": r.via, "my": r.my_city, "other": r.other_city, "category": r.category, "steps": r.steps,
@@ -3003,6 +3101,10 @@ def assistant_reply(asst: Assistant, data: dict, q: str, file_path: str | None, 
             elif s == "compare": res = asst.compare(r.my_city, r.other_city)
             else: res = asst.discover(r.my_city, r.other_city, r.category)
             texts.append(res["text"]); table = res.get("table", table); nav = res.get("nav", nav); follow = res.get("followups", follow)
+            if s == "status":                              # 현황 요약에는 분류 지도를 함께 띄운다(12-07)
+                msg["map"] = chat_map_svg(asst, r.my_city)
+                if forced and msg["map"]:                  # 지도를 달라고 한 요청이면 뒤 화면도 ③ 분류 현황으로
+                    nav = {"org": r.my_city, "view2": "우리 시 진단", "diag_sub": "현황"}
             if res.get("await"):
                 st.session_state["asst_await"] = res["await"]
         if r.tool in ("compare", "discover") and r.other_city and nav:
@@ -3056,7 +3158,8 @@ def render_assistant(data: dict, org: str) -> None:
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
             st.caption(f"질문하면 정해진 분석 기능(현황·근거·비교·발굴·반영·보고서)을 실행하고 뒤의 대시보드를 해당 화면으로 옮깁니다. 숫자는 기능 결과 그대로이며, 문장 다듬기는 로컬 sLLM({LLM_LABEL})이 합니다. "
                        "질문과 답변은 도우미 개선을 위해 기록 파일로 저장됩니다.")
-            polish_on = st.toggle("문장 다듬기(sLLM)", value=st.query_params.get("polish", "1") == "1", key="asst_polish")
+            # 기본은 끔(12-07): 2.1B · 8B 모두 다듬은 문장이 원문보다 낫지 않고 상태 이름·뜻을 바꿈(review\…\sLLM_크기_검토_v0.1.md). 주소에 ?polish=1 이면 켠 채로 시작
+            polish_on = st.toggle("문장 다듬기(sLLM)", value=st.query_params.get("polish", "0") == "1", key="asst_polish")
         box = st.container(height=440)
         with box:
             if not msgs:
@@ -3065,6 +3168,9 @@ def render_assistant(data: dict, org: str) -> None:
                 with st.chat_message(m["role"], avatar=":material/person:" if m["role"] == "user" else ":material/smart_toy:"):
                     st.markdown(m["text"])
                     if m["role"] == "assistant":
+                        if m.get("map"):
+                            st.image(m["map"], width="stretch")
+                            st.caption("72개 카테고리 분류 지도 · 칸 숫자 = 분류된 데이터 건수(파랑이 진할수록 많음) · 「③ 분류 현황」 화면에서 칸을 누르면 연결된 데이터를 볼 수 있습니다.")
                         if isinstance(m.get("table"), pd.DataFrame) and len(m["table"]):
                             st.dataframe(m["table"], hide_index=True, width="stretch", height=min(36 * (len(m["table"]) + 1), 260))
                         if m.get("guide"):

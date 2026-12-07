@@ -4,8 +4,8 @@ setlocal
 title 이 PC 화면 8660 - 이 창을 닫으면 화면이 꺼집니다
 rem ── 새 도우미(쌍 검색 + 재순위 확인, 12-07). 예전 도우미로 돌리려면 아래 두 줄을 지우고 이 창을 닫았다가 다시 실행 ──
 rem ── 도우미 sLLM(12-07): 모델 시험 화면 8663 과 같은 모델. 기본 모델로 돌리려면 아래 세 줄을 지운다 ──
-set "KLID_LLM_MODEL=kanana1.5-8b-local:latest"
-set "KLID_LLM_LABEL=Kanana 1.5 8B"
+set "KLID_LLM_MODEL=kanana1.5-2.1b-local:latest"
+set "KLID_LLM_LABEL=Kanana 1.5 2.1B"
 set "KLID_LLM_TIMEOUT=60"
 set "KLID_PAIR_SEARCH=1"
 set "KLID_RAG=1"

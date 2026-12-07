@@ -292,6 +292,10 @@ def respond(bank: PairBank, asst, q: str, org: str, page: str | None, pending: d
     return m, nxt
 
 
+_ASKS_MEANING = re.compile(r"뭐|뭘|뭔|무슨|무엇|뜻|의미|이란|란\??$|말하는|가리키|어떻게|왜|차이|어디")
+_SHOW = re.compile(r"보여|띄워|요약")
+
+
 def _respond_once(bank: PairBank, asst, q: str, org: str, page: str | None, pending: dict | None, verify=None, rag=None, rescue=None, strong: float = 0.75) -> tuple[dict | None, dict | None]:
     """도우미 화면용(시험 화면에서만 켬): (답 메시지 또는 None, 다음 질문에서 쓸 되묻기 선택지).
     None이면 기존 흐름(기능 선택)으로 넘긴다. pending = 직전에 되물은 선택지 {보기 글: 쌍 묶음}."""
@@ -329,6 +333,12 @@ def _respond_once(bank: PairBank, asst, q: str, org: str, page: str | None, pend
         return None, None
     if verify:                                             # 재순위 모델로 쌍 검색 결과 확인(rag_search.verify_pair)
         d = verify(d, q)
+    # 결과를 보여 달라는 요청(「분류 지도 보여줘」「확보 우선순위 높은 카테고리는?」)이 용어 정의 답에 가로채이지 않게 한다(12-07).
+    # 규칙이 현황 조회를 골랐고 뜻·방법·까닭을 묻는 말이 없을 때: 보여 달라는 말이 있거나 걸린 쌍이 용어 정의(GL)면 기능으로 넘긴다.
+    if r.tool == "status" and not _ASKS_MEANING.search(q) and (_SHOW.search(q) or (d["action"] in ("answer", "clarify") and str(d.get("group", "")).startswith("GL-"))):
+        return None, None
+    if _SHOW.search(q) and not _ASKS_MEANING.search(q) and d["action"] in ("answer", "clarify") and str(d.get("group", "")).startswith("GL-"):
+        return None, None                                  # 「분류 지도 보여줘」: 규칙이 기능을 못 골라도 용어 정의로 답하지 않고 기능 선택(sLLM)으로 넘긴다
     if d["action"] == "guide":                             # 재순위 확인에서 범위 밖 안내로 바뀐 경우
         return mk(d["message"], f"범위 밖 안내(재순위) {why()}"), None
     if d["action"] == "clarify" and d.get("kind") == "후보" and d.get("rr_p") is not None and d["rr_p"] < 0.02 and d["score"] < 0.70:
