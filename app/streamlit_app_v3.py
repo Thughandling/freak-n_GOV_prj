@@ -2901,7 +2901,11 @@ def qa_pair_reply(asst: Assistant, q: str, org: str) -> dict | None:
             store = _rag_store()
             verify, rag = (lambda d, q_: rag_search.verify_pair(store.rr, d, q_)), (lambda q_: rag_search.answer(store, q_))
             rescue = lambda d, q_: rag_search.rescue_pair(store.rr, d, q_)
-        m, nxt = pair_search.respond(_pair_bank(), asst, q, org, st.session_state.get("page"), pending, verify, rag, rescue)
+        prev = st.session_state.get("asst_prev")       # 바로 앞 질문(짧은 뒷말을 앞 질문과 이어서 찾는 데 씀)
+        m, nxt = pair_search.respond(_pair_bank(), asst, q, org, st.session_state.get("page"), pending, verify, rag, rescue, prev=prev)
+        _why = (m or {}).get("route", {}).get("reason", "")
+        if not (pending and q.strip() in pending):
+            st.session_state["asst_prev"] = {"q": q, "group": _why.split()[2] if _why.startswith("고정 답") else ""}
     except Exception:
         return None  # 쌍 저장소·임베딩을 못 쓰면 기존 흐름 그대로
     if nxt:

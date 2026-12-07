@@ -236,7 +236,7 @@ def decide2(bank: PairBank, q: str, qvec: np.ndarray | None = None, ctx: dict | 
                 "note": "" if named or not scr else f"지금 보고 계신 {SCREEN_NAME[page]} 화면 기준으로 답했습니다. 다른 화면을 말씀하신 것이면 화면 이름을 함께 적어 주세요."}
     s_top = set(tags(g1).get("screens") or [])
     if page in MAP_SCREENS and not named and not _OTHER_SCREEN.search(q) and s_top and s_top <= set(MAP_SCREENS) and page not in s_top:
-        here = next((c for c in cands[1:] if c["fixed"] and page in (tags(c["group"]).get("screens") or []) and c["score"] >= t_ask and s1 - c["score"] <= page_gap), None)
+        here = next((c for c in cands[1:3] if c["fixed"] and page in (tags(c["group"]).get("screens") or []) and c["score"] >= t_ask and s1 - c["score"] <= page_gap), None)
         if here:
             return {**out, "action": "answer", "group": here["group"], "score": here["score"], "entry": ent(here["group"]), "via": "ctx",
                     "note": f"지금 보고 계신 {SCREEN_NAME[page]} 화면 기준으로 답했습니다. 다른 화면을 말씀하신 것이면 화면 이름을 함께 적어 주세요."}
@@ -268,7 +268,31 @@ def load_store(folder: Path, model: str = "bge-m3:latest") -> PairBank:
     return PairBank(entries, lambda ts: vec if len(ts) == len(entries) else ollama_embed(ts, model), 1.0)
 
 
-def respond(bank: PairBank, asst, q: str, org: str, page: str | None, pending: dict | None, verify=None, rag=None, rescue=None, strong: float = 0.75) -> tuple[dict | None, dict | None]:
+_FOLLOW = re.compile(r"안\s*나오|나오지\s*않|안\s*나와|그게\s*아니|그거\s*말고|그것\s*말고|아니\s*그|다시\s|다시$|전체|전부|다\s*보여|더\s*자세|자세히|그럼|그러면|그건|그거|그래서|왜\s*안|말고")
+
+
+def respond(bank: PairBank, asst, q: str, org: str, page: str | None, pending: dict | None, verify=None, rag=None, rescue=None, strong: float = 0.75,
+            prev: dict | None = None) -> tuple[dict | None, dict | None]:
+    """도우미 화면용. prev = 바로 앞 질문 {"q": 질문, "group": 그때 답한 쌍 묶음 또는 ""}.
+    짧은 뒷말(「전체가 다 나오지 않아」「그거 말고」)인데 그 말만으로는 답을 정하지 못하면, 앞 질문과 이어 붙여 한 번 더 찾는다(12-07).
+    사용자의 입력 글은 바꾸지 않는다 — 이어 붙인 글은 검색에만 쓴다."""
+    m, nxt = _respond_once(bank, asst, q, org, page, pending, verify, rag, rescue, strong)
+    if not prev or not prev.get("q") or (pending and q.strip() in pending) or len(q.strip()) > 30 or not _FOLLOW.search(q):
+        return m, nxt
+    why = (m or {}).get("route", {}).get("reason", "")
+    sc = re.search(r" (\d\.\d\d)", why)
+    sure = why.startswith("고정 답") and sc and float(sc.group(1)) >= strong
+    if sure or (m is None and asst.route(q, org, use_llm=False).tool != "none"):
+        return m, nxt
+    m2, _ = _respond_once(bank, asst, prev["q"].strip() + " " + q.strip(), org, page, None, verify, None, rescue, strong)
+    why2 = (m2 or {}).get("route", {}).get("reason", "")
+    if why2.startswith("고정 답") and why2.split()[2] != prev.get("group"):
+        m2["route"]["reason"] = why2 + " · 앞 질문과 이어서"
+        return m2, None
+    return m, nxt
+
+
+def _respond_once(bank: PairBank, asst, q: str, org: str, page: str | None, pending: dict | None, verify=None, rag=None, rescue=None, strong: float = 0.75) -> tuple[dict | None, dict | None]:
     """도우미 화면용(시험 화면에서만 켬): (답 메시지 또는 None, 다음 질문에서 쓸 되묻기 선택지).
     None이면 기존 흐름(기능 선택)으로 넘긴다. pending = 직전에 되물은 선택지 {보기 글: 쌍 묶음}."""
     by_group = {}
